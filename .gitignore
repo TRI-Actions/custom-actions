@@ -1,1 +1,3 @@
 precommit.log
+__pycache__/
+*.pyc

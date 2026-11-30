@@ -1,0 +1,79 @@
+name: "Get JFrog Credentials (GHES)"
+description: "Get a short-lived JFrog access token on GHES by signing in through IE's shared AWS IAM hub role (no stored secrets, no OIDC)"
+
+inputs:
+  jfrog-url:
+    description: "JFrog platform base URL"
+    default: "https://toyotaresearchinstitute.jfrog.io"
+  role-arn:
+    description: "AWS IAM hub role to assume. JFrog maps this role to a JFrog user."
+    default: "arn:aws:iam::371027173325:role/jfrog-reader"
+  aws-region:
+    description: "Region for the STS client used to assume the hub role"
+    default: "us-east-1"
+  expires-in:
+    description: "Lifetime of the JFrog token in seconds"
+    default: "600"
+  python:
+    description: "Python interpreter used to build the helper venv"
+    default: "python3"
+  write-netrc:
+    description: "If true (default), write ~/.netrc with the access token so curl -n / terraform pick it up automatically."
+    default: "true"
+
+outputs:
+  access-token:
+    description: "Short-lived JFrog access token"
+    value: ${{ steps.jftoken.outputs.access_token }}
+  username:
+    description: "JFrog user the hub role is mapped to (e.g. ghes-shared-ci)"
+    value: ${{ steps.jftoken.outputs.username }}
+  token:
+    description: "Alias of access-token, matching the inline step on the Confluence page (A2)"
+    value: ${{ steps.jftoken.outputs.access_token }}
+  user:
+    description: "Alias of username, matching the inline step on the Confluence page (A2)"
+    value: ${{ steps.jftoken.outputs.username }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install helper dependencies
+      shell: bash
+      env:
+        PYTHON: ${{ inputs.python }}
+      run: |
+        set -euo pipefail
+        # Throwaway venv: boto3[crt] comes from public PyPI and must not need JFrog.
+        # [crt] provides SigV4a, which JFrog requires (plain SigV4 is rejected).
+        "$PYTHON" -m venv "$RUNNER_TEMP/jfrog-ghes-venv"
+        "$RUNNER_TEMP/jfrog-ghes-venv/bin/pip" install --quiet --disable-pip-version-check 'boto3[crt]>=1.34,<2'
+
+    - name: Exchange AWS role identity for JFrog access token
+      id: jftoken
+      shell: bash
+      env:
+        JFROG_URL: ${{ inputs.jfrog-url }}
+        ROLE_ARN: ${{ inputs.role-arn }}
+        AWS_REGION_INPUT: ${{ inputs.aws-region }}
+        EXPIRES_IN: ${{ inputs.expires-in }}
+      run: |
+        set -euo pipefail
+        "$RUNNER_TEMP/jfrog-ghes-venv/bin/python" "$GITHUB_ACTION_PATH/get_token.py"
+
+    - name: Export token and optionally write ~/.netrc
+      shell: bash
+      env:
+        ACCESS_TOKEN: ${{ steps.jftoken.outputs.access_token }}
+        JF_USER: ${{ steps.jftoken.outputs.username }}
+        JFROG_URL: ${{ inputs.jfrog-url }}
+        WRITE_NETRC: ${{ inputs.write-netrc }}
+      run: |
+        set -euo pipefail
+        echo "JF_ACCESS_TOKEN=$ACCESS_TOKEN" >> "$GITHUB_ENV"
+        if [ "$WRITE_NETRC" = "true" ]; then
+          HOST=$(echo "$JFROG_URL" | sed -E 's#^https?://##; s#/.*$##')
+          echo "machine $HOST login $JF_USER password $ACCESS_TOKEN" > ~/.netrc
+          chmod 600 ~/.netrc
+        fi
+        rm -rf "$RUNNER_TEMP/jfrog-ghes-venv"
