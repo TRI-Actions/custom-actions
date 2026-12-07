@@ -1,16 +1,19 @@
 name: "Get JFrog Credentials"
-description: "Exchange a GitHub OIDC ID token for a short-lived JFrog access token"
+description: "Get a short-lived JFrog access token with a GitHub OIDC ID token or an AWS IAM role"
 
 inputs:
   jfrog-url:
     description: "JFrog platform base URL"
     default: "https://toyotaresearchinstitute.jfrog.io"
   oidc-provider:
-    description: "Name of the OIDC provider configured in JFrog"
-    required: true
+    description: "Name of the OIDC provider configured in JFrog. Set this or aws-role-arn."
+    default: ""
   audience:
     description: "OIDC audience to request from GitHub. Must match the audience configured on the JFrog provider."
     default: "jfrog-github-oidc"
+  aws-role-arn:
+    description: "IAM role mapped to a JFrog user (platform_aws_iam_role in TRI-IE/jfrog-access). The job's AWS credentials assume it, so no GitHub OIDC token is needed; use it on GHES, where JFrog cannot verify GitHub OIDC tokens. Set this or oidc-provider."
+    default: ""
   write-netrc:
     description: "If true (default), write ~/.netrc with the access token so curl -n / terraform pick it up automatically."
     default: "true"
@@ -18,16 +21,28 @@ inputs:
 outputs:
   access-token:
     description: "Short-lived JFrog access token"
-    value: ${{ steps.jftoken.outputs.access_token }}
+    value: ${{ steps.jftoken.outputs.access_token || steps.awstoken.outputs.access_token }}
   username:
-    description: "JFrog principal (sub claim from the access token JWT)"
+    description: "JFrog user name for basic auth with the token: the sub claim of the access token (GitHub OIDC) or the user mapped to the role (AWS IAM role)"
     value: ${{ steps.netrc.outputs.username }}
 
 runs:
   using: "composite"
   steps:
+    - name: Check the inputs
+      shell: bash
+      env:
+        OIDC_PROVIDER: ${{ inputs.oidc-provider }}
+        AWS_ROLE_ARN: ${{ inputs.aws-role-arn }}
+      run: |
+        if [[ -n "$OIDC_PROVIDER" && -n "$AWS_ROLE_ARN" ]] || [[ -z "$OIDC_PROVIDER" && -z "$AWS_ROLE_ARN" ]]; then
+          echo "::error::get-jfrog-credentials: set exactly one of oidc-provider (GitHub OIDC) and aws-role-arn (AWS IAM role)."
+          exit 1
+        fi
+
     - name: Get GitHub OIDC ID token
       id: idtoken
+      if: ${{ inputs.oidc-provider != '' }}
       shell: bash
       run: |
         ID_TOKEN=$(curl -sSL \
@@ -40,6 +55,7 @@ runs:
 
     - name: Exchange ID token for JFrog access token
       id: jftoken
+      if: ${{ inputs.oidc-provider != '' }}
       shell: bash
       env:
         ID_TOKEN: ${{ steps.idtoken.outputs.id_token }}
@@ -69,22 +85,46 @@ runs:
         echo "access_token=$ACCESS_TOKEN" >> "$GITHUB_OUTPUT"
         echo "JF_ACCESS_TOKEN=$ACCESS_TOKEN" >> "$GITHUB_ENV"
 
+    - name: Get a JFrog access token for the AWS role
+      id: awstoken
+      if: ${{ inputs.aws-role-arn != '' }}
+      shell: bash
+      env:
+        ROLE_ARN: ${{ inputs.aws-role-arn }}
+        JFROG_URL: ${{ inputs.jfrog-url }}
+      run: |
+        set -euo pipefail
+        # A throwaway venv with boto3[crt] (awscrt signs SigV4a) from public PyPI,
+        # isolated from the job's pip settings so this login never needs JFrog itself.
+        VENV="$RUNNER_TEMP/get-jfrog-credentials-venv"
+        python3 -m venv "$VENV"
+        "$VENV/bin/pip" install --isolated --quiet --disable-pip-version-check \
+          --index-url https://pypi.org/simple 'boto3[crt]>=1.34,<2'
+        "$VENV/bin/python" -I "$GITHUB_ACTION_PATH/aws_token.py"
+
     - name: Extract principal and optionally write ~/.netrc
       id: netrc
       shell: bash
       env:
-        ACCESS_TOKEN: ${{ steps.jftoken.outputs.access_token }}
+        ACCESS_TOKEN: ${{ steps.jftoken.outputs.access_token || steps.awstoken.outputs.access_token }}
+        # Basic auth takes the sub claim of an OIDC token, but refuses it for an AWS role
+        # token and wants the user name JFrog returned with that token instead.
+        AWS_USER: ${{ steps.awstoken.outputs.username }}
         JFROG_URL: ${{ inputs.jfrog-url }}
         WRITE_NETRC: ${{ inputs.write-netrc }}
       run: |
-        PAYLOAD=$(echo "$ACCESS_TOKEN" | cut -d. -f2)
-        PAD=$(( 4 - ${#PAYLOAD} % 4 ))
-        [ $PAD -lt 4 ] && PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"
-        JF_SUB=$(echo "$PAYLOAD" | tr '_-' '/+' | base64 -d | jq -r .sub)
-        echo "::add-mask::$JF_SUB"
-        echo "username=$JF_SUB" >> "$GITHUB_OUTPUT"
+        if [ -n "$AWS_USER" ]; then
+          JF_USER="$AWS_USER"
+        else
+          PAYLOAD=$(echo "$ACCESS_TOKEN" | cut -d. -f2)
+          PAD=$(( 4 - ${#PAYLOAD} % 4 ))
+          [ $PAD -lt 4 ] && PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"
+          JF_USER=$(echo "$PAYLOAD" | tr '_-' '/+' | base64 -d | jq -r .sub)
+          echo "::add-mask::$JF_USER"
+        fi
+        echo "username=$JF_USER" >> "$GITHUB_OUTPUT"
         if [ "$WRITE_NETRC" = "true" ]; then
           HOST=$(echo "$JFROG_URL" | sed -E 's#^https?://##; s#/.*$##')
-          echo "machine $HOST login $JF_SUB password $ACCESS_TOKEN" > ~/.netrc
+          echo "machine $HOST login $JF_USER password $ACCESS_TOKEN" > ~/.netrc
           chmod 600 ~/.netrc
         fi
