@@ -499,7 +499,7 @@ runs:
     - name: Get a JFrog token for the Terraform registry
       if: ${{ inputs.JFrog_oidc_provider != '' || inputs.JFrog_aws_role != '' }}
       id: jfrog_registry
-      uses: TRI-Actions/custom-actions/actions/get-jfrog-credentials@main
+      uses: TRI-Actions/custom-actions/actions/get-jfrog-credentials@get-jfrog-credentials-aws-iam
       env:
         AWS_ACCESS_KEY_ID: ''
         AWS_SECRET_ACCESS_KEY: ''
