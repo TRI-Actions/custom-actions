@@ -31,6 +31,10 @@ inputs:
     description: "JFrog OIDC provider of the repository's GitHub org (e.g. tri-rse for TRI-RSE). When set, terraform init downloads JFrog registry modules with a short-lived token from the job's GitHub OIDC token; the calling job needs id-token: write"
     required: false
     default: ''
+  JFrog_aws_role:
+    description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners only, the GHES counterpart of JFrog_oidc_provider). When set, terraform init downloads JFrog registry modules with a short-lived token from the runner's own role, also when AWS_IAM_Role is set; the runner role needs sts:AssumeRole on it"
+    required: false
+    default: ''
   environment:
     description: "Target environment name (e.g., dev, staging, prod). When omitted, environment is inferred from PR label (legacy behavior for multi-branch model)."
     required: false
@@ -81,6 +85,15 @@ runs:
       shell: bash
       run: |
         echo "::error::web-app-infra: SSM_private_keys, SSM_pat, JFrog_user and JFrog_Token cannot be used with Target_Account. They read secrets in the shared services account through its federated roles, which are retired. Use JFrog_oidc_provider for JFrog registry modules and remove the SSM inputs."
+        exit 1
+
+    # JFrog_aws_role logs in with the CodeBuild runner's role; GitHub.com runners have
+    # JFrog_oidc_provider for that.
+    - name: Refuse JFrog_aws_role with Target_Account
+      if: ${{ inputs.Target_Account != '' && inputs.JFrog_aws_role != '' }}
+      shell: bash
+      run: |
+        echo "::error::web-app-infra: JFrog_aws_role is for CodeBuild runners. With Target_Account, use JFrog_oidc_provider."
         exit 1
 
     # Path 2 (CodeBuild runners, STS assume-role for cross-account access) runs
@@ -481,19 +494,26 @@ runs:
 
     # Right before init, because the JFrog token is short-lived and before_scripts can take long.
     # write-netrc is off so the JFrog PyPI login written above stays in ~/.netrc.
+    # The AWS credentials are blanked so JFrog_aws_role is assumed with the runner's own
+    # role (the CodeBuild container credentials), not with the AWS_IAM_Role ones above.
     - name: Get a JFrog token for the Terraform registry
-      if: ${{ inputs.JFrog_oidc_provider != '' }}
+      if: ${{ inputs.JFrog_oidc_provider != '' || inputs.JFrog_aws_role != '' }}
       id: jfrog_registry
       uses: TRI-Actions/custom-actions/actions/get-jfrog-credentials@main
+      env:
+        AWS_ACCESS_KEY_ID: ''
+        AWS_SECRET_ACCESS_KEY: ''
+        AWS_SESSION_TOKEN: ''
       with:
         oidc-provider: ${{ inputs.JFrog_oidc_provider }}
+        aws-role-arn: ${{ inputs.JFrog_aws_role }}
         write-netrc: 'false'
 
     # TF_TOKEN_<host> authenticates the registry lookups. terraform init fetches the module
     # archives with netrc credentials instead, so init gets its own netrc with the same token,
     # whatever ~/.netrc holds for JFrog (for example the PyPI login above).
     - name: Log Terraform in to the JFrog registry
-      if: ${{ inputs.JFrog_oidc_provider != '' }}
+      if: ${{ inputs.JFrog_oidc_provider != '' || inputs.JFrog_aws_role != '' }}
       shell: bash
       env:
         TOKEN: ${{ steps.jfrog_registry.outputs.access-token }}

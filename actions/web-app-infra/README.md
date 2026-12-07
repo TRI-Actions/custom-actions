@@ -53,6 +53,10 @@ AWS_IAM_Role:
     description: "JFrog OIDC provider of the repository's GitHub org, e.g. tri-rse"
     required: false
     type: String
+  JFrog_aws_role:
+    description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners)"
+    required: false
+    type: String
 ```
 
 If no IAM role is set, it will use whatever is set by default by the runner executing the deployment.
@@ -63,7 +67,13 @@ SSM_pat can only use one personal access token location. PAT is used to facilita
 JFrog_oidc_provider lets `terraform init` download modules from the JFrog Terraform registry (`toyotaresearchinstitute.jfrog.io/ie-tf-modules-aws__modules/<name>/aws`) without an SSH key.
 The job exchanges its GitHub OIDC token for a short-lived JFrog token right before `terraform init`, so the calling job needs `permissions: id-token: write` and a JFrog identity mapping for the repository in TRI-IE/jfrog-access.
 JFrog has one OIDC provider per GitHub org (`tri-rse`, `tri-mac`, `tri-amdd`, `ie-tf-modules` for TRI-IE), and a token is only accepted by its own org's provider.
-This works on github.com runners. GitHub Enterprise has a `github-enterprise` provider, but no GHES repository has completed the token exchange yet: JFrog has to reach the internal GHES token issuer (see the TRI-IE/jfrog-access RUNBOOK, "Onboarding GHES").
+This works on github.com runners only: JFrog cannot reach the internal GHES token issuer to check a GHES OIDC token (see the TRI-IE/jfrog-access RUNBOOK, "Onboarding GHES").
+
+On GHES CodeBuild runners, set `JFrog_aws_role` instead.
+Right before `terraform init`, the job assumes that role with the runner's own role and exchanges a signed AWS request for a short-lived JFrog token, also when `AWS_IAM_Role` is set.
+`arn:aws:iam::371027173325:role/jfrog-reader` maps to the JFrog user `ghes-shared-ci`, which can read the Terraform registry modules.
+The runner role needs `sts:AssumeRole` on it (its runner stack in infrastructure/codebuild-runner); `jfrog-reader` trusts every role named `*-build-role-*` in TRI's AWS organization.
+`JFrog_aws_role` is refused with `Target_Account`.
 
 All parameters may be omitted or used as needed.
 
