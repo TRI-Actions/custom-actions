@@ -11,7 +11,8 @@ It logs in to JFrog in one of two ways:
   2. Signs an STS `GetCallerIdentity` request as the role (SigV4a) and POSTs it to JFrog's `/access/api/v1/aws/token` endpoint.
      JFrog checks it with STS and returns a token for the JFrog user mapped to the role, valid for 10 minutes.
 
-Either way, the action then decodes the `sub` claim out of the returned access token and (by default) writes `~/.netrc` so `curl -n`, Terraform, and similar tools pick the credentials up transparently.
+Either way, the action then takes the JFrog user name for basic auth and (by default) writes `~/.netrc` so `curl -n`, Terraform, and similar tools pick the credentials up transparently.
+For GitHub OIDC that's the `sub` claim of the access token; for an AWS role it's the user JFrog returned with the token, because JFrog refuses the `sub` claim of those tokens in basic auth.
 
 The access token is also exposed as a step output and as the `JF_ACCESS_TOKEN` environment variable for callers that prefer Bearer auth.
 
@@ -32,7 +33,7 @@ The access token is also exposed as a step output and as the `JF_ACCESS_TOKEN` e
 | Name | Description |
 |------|-------------|
 | `access-token` | Short-lived JFrog access token |
-| `username` | JFrog principal (the `sub` claim from the access token JWT) |
+| `username` | JFrog user name for basic auth with the token: the `sub` claim of the access token (GitHub OIDC) or the user mapped to the role (AWS IAM role) |
 
 ## Environment variables exported
 

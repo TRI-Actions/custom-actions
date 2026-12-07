@@ -3,7 +3,8 @@
 Assumes the role with the job's AWS credentials, signs an STS GetCallerIdentity
 request as the role (SigV4a) and sends the signed request to JFrog. JFrog replays
 it to STS, maps the role to its JFrog user and returns an access token.
-The token is written to the step outputs and to JF_ACCESS_TOKEN.
+The token and the JFrog user name are written to the step outputs, the token also
+to JF_ACCESS_TOKEN.
 """
 
 import json
@@ -54,7 +55,7 @@ def main() -> int:
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            token = json.load(response).get("access_token")
+            body = json.load(response)
     except urllib.error.HTTPError as err:
         print(f"::error::JFrog refused the token request for {role_arn} (HTTP {err.code}).")
         print(err.read().decode(errors="replace"))
@@ -64,16 +65,17 @@ def main() -> int:
         print(f"::error::Could not reach {jfrog_url}: {err.reason}")
         return 1
 
-    if not token:
-        print("::error::JFrog answered without an access token.")
+    token, username = body.get("access_token"), body.get("username")
+    if not token or not username:
+        print("::error::JFrog answered without an access token or user name.")
         return 1
 
     print(f"::add-mask::{token}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
-        outputs.write(f"access_token={token}\n")
+        outputs.write(f"access_token={token}\nusername={username}\n")
     with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
         env.write(f"JF_ACCESS_TOKEN={token}\n")
-    print(f"Got a JFrog access token for {role_arn}.")
+    print(f"Got a JFrog access token for {role_arn} as JFrog user {username}.")
     return 0
 
 

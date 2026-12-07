@@ -23,7 +23,7 @@ outputs:
     description: "Short-lived JFrog access token"
     value: ${{ steps.jftoken.outputs.access_token || steps.awstoken.outputs.access_token }}
   username:
-    description: "JFrog principal (sub claim from the access token JWT)"
+    description: "JFrog user name for basic auth with the token: the sub claim of the access token (GitHub OIDC) or the user mapped to the role (AWS IAM role)"
     value: ${{ steps.netrc.outputs.username }}
 
 runs:
@@ -107,17 +107,24 @@ runs:
       shell: bash
       env:
         ACCESS_TOKEN: ${{ steps.jftoken.outputs.access_token || steps.awstoken.outputs.access_token }}
+        # Basic auth takes the sub claim of an OIDC token, but refuses it for an AWS role
+        # token and wants the user name JFrog returned with that token instead.
+        AWS_USER: ${{ steps.awstoken.outputs.username }}
         JFROG_URL: ${{ inputs.jfrog-url }}
         WRITE_NETRC: ${{ inputs.write-netrc }}
       run: |
-        PAYLOAD=$(echo "$ACCESS_TOKEN" | cut -d. -f2)
-        PAD=$(( 4 - ${#PAYLOAD} % 4 ))
-        [ $PAD -lt 4 ] && PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"
-        JF_SUB=$(echo "$PAYLOAD" | tr '_-' '/+' | base64 -d | jq -r .sub)
-        echo "::add-mask::$JF_SUB"
-        echo "username=$JF_SUB" >> "$GITHUB_OUTPUT"
+        if [ -n "$AWS_USER" ]; then
+          JF_USER="$AWS_USER"
+        else
+          PAYLOAD=$(echo "$ACCESS_TOKEN" | cut -d. -f2)
+          PAD=$(( 4 - ${#PAYLOAD} % 4 ))
+          [ $PAD -lt 4 ] && PAYLOAD="${PAYLOAD}$(printf '=%.0s' $(seq 1 $PAD))"
+          JF_USER=$(echo "$PAYLOAD" | tr '_-' '/+' | base64 -d | jq -r .sub)
+          echo "::add-mask::$JF_USER"
+        fi
+        echo "username=$JF_USER" >> "$GITHUB_OUTPUT"
         if [ "$WRITE_NETRC" = "true" ]; then
           HOST=$(echo "$JFROG_URL" | sed -E 's#^https?://##; s#/.*$##')
-          echo "machine $HOST login $JF_SUB password $ACCESS_TOKEN" > ~/.netrc
+          echo "machine $HOST login $JF_USER password $ACCESS_TOKEN" > ~/.netrc
           chmod 600 ~/.netrc
         fi
