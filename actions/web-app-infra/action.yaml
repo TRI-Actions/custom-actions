@@ -36,11 +36,11 @@ inputs:
     required: false
     default: ''
   GHApp_client_id:
-    description: "Client ID of a GitHub App installed on the repositories the job clones (e.g. Iv23li...). When set with GHApp_private_key, git fetches from GHApp_host (the app repo in git_url, cloned by app_build_scripts) use a short-lived app token instead of SSM_private_keys or SSM_pat; works on both runner types, refused with SSM_pat"
+    description: "Client ID of a GitHub App installed on the repositories the job clones (e.g. vars.GHAPP_CLIENT_ID). When set with GHApp_private_key, git fetches from GHApp_host (the app repo in git_url, cloned by app_build_scripts) use a short-lived app token instead of SSM_private_keys or SSM_pat; works on both runner types, refused with SSM_pat"
     required: false
     default: ''
   GHApp_private_key:
-    description: "Private key of the GitHub App in GHApp_client_id, passed as a secret (e.g. secrets.WEB_APP_INFRA_APP_PRIVATE_KEY). The app's client secret cannot mint tokens"
+    description: "Private key of the GitHub App in GHApp_client_id, passed as a secret (e.g. secrets.GHAPP_PRIVATE_KEY). The app's client secret cannot mint tokens"
     required: false
     default: ''
   GHApp_host:

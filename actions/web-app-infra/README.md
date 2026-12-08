@@ -155,6 +155,6 @@ jobs:
         with:
           Target_Account: "123456789012"
           JFrog_oidc_provider: tri-rse
-          GHApp_client_id: Iv23liEXAMPLE
-          GHApp_private_key: ${{ secrets.WEB_APP_INFRA_APP_PRIVATE_KEY }}
+          GHApp_client_id: ${{ vars.GHAPP_CLIENT_ID }}
+          GHApp_private_key: ${{ secrets.GHAPP_PRIVATE_KEY }}
 ```
