@@ -178,6 +178,15 @@ runs:
           for prefix in "https://${APP_HOST}/" "git@${APP_HOST}:" "ssh://git@${APP_HOST}/"; do
             git config --global --add url."https://x-access-token:${APP_TOKEN}@${APP_HOST}/".insteadOf "${prefix}"
           done
+          # actions/checkout leaves an Authorization header with the job's GITHUB_TOKEN for every
+          # URL of its host in this repository's git config. Git sends it instead of the app token,
+          # so the app repo is "not found". Narrow it to this repository, the one it can read.
+          header_key="http.${GITHUB_SERVER_URL}/.extraheader"
+          if header=$(git config --local --get "${header_key}"); then
+            git config --local --unset-all "${header_key}"
+            git config --local "http.${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.extraheader" "${header}"
+            git config --local "http.${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git.extraheader" "${header}"
+          fi
         elif [[ -n "${SSM_PAT}" ]]; then
           GITHUB_TOKEN=$(aws --region us-east-1 ssm get-parameters --name "${SSM_PAT}" --with-decryption --query Parameters[0].Value --output text)
           git config --global url."https://${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
