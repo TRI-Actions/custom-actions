@@ -57,19 +57,19 @@ AWS_IAM_Role:
     description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners)"
     required: false
     type: String
-  GitHub_app_client_id:
+  GHApp_client_id:
     description: "Client ID of a GitHub App installed on the repositories the job clones"
     required: false
     type: String
-  GitHub_app_private_key:
+  GHApp_private_key:
     description: "Private key of that GitHub App (a secret)"
     required: false
     type: String
-  GitHub_app_host:
+  GHApp_host:
     description: "github.com or the GHES hostname the app is on (default: the server running the workflow)"
     required: false
     type: String
-  GitHub_app_owner:
+  GHApp_owner:
     description: "Org or user the app is installed on (default: the repository owner)"
     required: false
     type: String
@@ -94,11 +94,11 @@ The runner role needs `sts:AssumeRole` on it (its runner stack in infrastructure
 All parameters may be omitted or used as needed.
 
 ### Cloning private repositories with a GitHub App
-Set `GitHub_app_client_id` and `GitHub_app_private_key` to clone private repositories (the app repo in `git_url`, Terraform git module sources, any clone in `app_build_scripts`) with a short-lived GitHub App token instead of SSH keys or a PAT. This works on GitHub.com and CodeBuild runners, also with `Target_Account`.
+Set `GHApp_client_id` and `GHApp_private_key` to clone private repositories (the app repo in `git_url`, Terraform git module sources, any clone in `app_build_scripts`) with a short-lived GitHub App token instead of SSH keys or a PAT. This works on GitHub.com and CodeBuild runners, also with `Target_Account`.
 `SSM_private_keys` and `SSM_pat` are deprecated in favor of a GitHub App, and the job warns when they are set.
-- The app needs the `Contents: read` permission and an installation on `GitHub_app_owner` (default: the repository owner) that covers those repositories. The token can read every repository of that installation.
-- `GitHub_app_private_key` is the app's private key, passed as a secret. The app's client secret cannot mint tokens.
-- `GitHub_app_host` is `github.com` or the GHES hostname the app is on; by default, the server running the workflow. The token is minted from that host's API, so the runner must reach it: GitHub.com runners cannot reach GHES.
+- The app needs the `Contents: read` permission and an installation on `GHApp_owner` (default: the repository owner) that covers those repositories. The token can read every repository of that installation.
+- `GHApp_private_key` is the app's private key, passed as a secret. The app's client secret cannot mint tokens.
+- `GHApp_host` is `github.com` or the GHES hostname the app is on; by default, the server running the workflow. The token is minted from that host's API, so the runner must reach it: GitHub.com runners cannot reach GHES.
 - Every later git fetch from that host (`https://<host>/`, `git@<host>:`, `ssh://git@<host>/`) uses the token, so existing SSH-style module sources keep working. Like the PAT, the rewrite is written to `~/.gitconfig` with `git config --global`. The token is revoked when the job ends; on a reused self-hosted runner, the stale rewrite stays in `~/.gitconfig`.
 - The token expires after an hour: clones in `after_scripts` after a longer run fail.
 - `SSM_pat` cannot be used with the app. `SSM_private_keys` can, for SSH fetches from other hosts.
@@ -155,6 +155,6 @@ jobs:
         with:
           Target_Account: "123456789012"
           JFrog_oidc_provider: tri-rse
-          GitHub_app_client_id: Iv23liEXAMPLE
-          GitHub_app_private_key: ${{ secrets.WEB_APP_INFRA_APP_PRIVATE_KEY }}
+          GHApp_client_id: Iv23liEXAMPLE
+          GHApp_private_key: ${{ secrets.WEB_APP_INFRA_APP_PRIVATE_KEY }}
 ```
