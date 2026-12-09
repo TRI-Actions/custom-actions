@@ -35,6 +35,22 @@ inputs:
     description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners only, the GHES counterpart of JFrog_oidc_provider). When set, terraform init downloads JFrog registry modules with a short-lived token from the runner's own role, also when AWS_IAM_Role is set; the runner role needs sts:AssumeRole on it"
     required: false
     default: ''
+  GHApp_client_id:
+    description: "Client ID of a GitHub App (e.g. vars.GHAPP_CLIENT_ID). With GHApp_private_key, git fetches from GHApp_host use a short-lived app token instead of SSM_private_keys or SSM_pat; refused with SSM_pat"
+    required: false
+    default: ''
+  GHApp_private_key:
+    description: "Private key of that GitHub App, as a secret (e.g. secrets.GHAPP_PRIVATE_KEY), not its client secret"
+    required: false
+    default: ''
+  GHApp_host:
+    description: "github.com or the GHES hostname the app is on, without https://. Defaults to the server running the workflow; GitHub.com runners cannot use a GHES app"
+    required: false
+    default: ''
+  GHApp_owner:
+    description: "Org or user the app is installed on (e.g. TRI-IE). Defaults to the repository owner"
+    required: false
+    default: ''
   environment:
     description: "Target environment name (e.g., dev, staging, prod). When omitted, environment is inferred from PR label (legacy behavior for multi-branch model)."
     required: false
@@ -109,6 +125,40 @@ runs:
     #                                            #
     ##############################################
 
+    - name: Refuse an incomplete GitHub App
+      if: ${{ (inputs.GHApp_client_id != '') != (inputs.GHApp_private_key != '') }}
+      shell: bash
+      run: |
+        echo "::error::web-app-infra: set both GHApp_client_id and GHApp_private_key, or neither."
+        exit 1
+
+    # Both set up git credentials, so only one could apply.
+    - name: Refuse SSM_pat with a GitHub App
+      if: ${{ inputs.GHApp_client_id != '' && inputs.SSM_pat != '' }}
+      shell: bash
+      run: |
+        echo "::error::web-app-infra: SSM_pat cannot be used with GHApp_client_id. Remove SSM_pat: the GitHub App token replaces it."
+        exit 1
+
+    - name: Warn about long-lived Git credentials
+      if: ${{ inputs.SSM_private_keys != '' || inputs.SSM_pat != '' }}
+      shell: bash
+      run: |
+        echo "::warning::web-app-infra: SSM_private_keys and SSM_pat are deprecated and will be removed. Use GHApp_client_id and GHApp_private_key instead."
+
+    # GitHub App: a short-lived token (contents: read), used by the sign-in below
+    # for git fetches from the app's host, SSH-style URLs included.
+    - name: Get a GitHub App token
+      if: ${{ inputs.GHApp_client_id != '' }}
+      id: app_token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.GHApp_client_id }}
+        private-key: ${{ inputs.GHApp_private_key }}
+        owner: ${{ inputs.GHApp_owner || github.repository_owner }}
+        github-api-url: ${{ inputs.GHApp_host == '' && github.api_url || inputs.GHApp_host == 'github.com' && 'https://api.github.com' || format('https://{0}/api/v3', inputs.GHApp_host) }}
+        permission-contents: read
+
     - name: Sign into Github.com and github enterprise
       shell: bash
       run: |
@@ -123,7 +173,21 @@ runs:
           iter=$((iter + 1))
         done
 
-        if [[ -n "${SSM_PAT}" ]]; then
+        if [[ -n "${APP_TOKEN}" ]]; then
+          APP_HOST="${APP_HOST#https://}"
+          for prefix in "https://${APP_HOST}/" "git@${APP_HOST}:" "ssh://git@${APP_HOST}/"; do
+            git config --global --add url."https://x-access-token:${APP_TOKEN}@${APP_HOST}/".insteadOf "${prefix}"
+          done
+          # actions/checkout leaves an Authorization header with the job's GITHUB_TOKEN for every
+          # URL of its host in this repository's git config. Git sends it instead of the app token,
+          # so the app repo is "not found". Narrow it to this repository, the one it can read.
+          header_key="http.${GITHUB_SERVER_URL}/.extraheader"
+          if header=$(git config --local --get "${header_key}"); then
+            git config --local --unset-all "${header_key}"
+            git config --local "http.${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.extraheader" "${header}"
+            git config --local "http.${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git.extraheader" "${header}"
+          fi
+        elif [[ -n "${SSM_PAT}" ]]; then
           GITHUB_TOKEN=$(aws --region us-east-1 ssm get-parameters --name "${SSM_PAT}" --with-decryption --query Parameters[0].Value --output text)
           git config --global url."https://${GITHUB_TOKEN}@github.com/".insteadOf "https://github.com/"
           git config --global credential.helper store
@@ -132,6 +196,8 @@ runs:
       env:
         SSM_PRIVATE_KEYS: ${{ inputs.SSM_private_keys }}
         SSM_PAT: ${{ inputs.SSM_pat }}
+        APP_TOKEN: ${{ steps.app_token.outputs.token }}
+        APP_HOST: ${{ inputs.GHApp_host || github.server_url }}
 
     - name: Set up JFrog config
       shell: bash

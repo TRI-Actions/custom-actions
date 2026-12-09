@@ -57,6 +57,22 @@ AWS_IAM_Role:
     description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners)"
     required: false
     type: String
+  GHApp_client_id:
+    description: "Client ID of a GitHub App installed on the repositories the job clones"
+    required: false
+    type: String
+  GHApp_private_key:
+    description: "Private key of that GitHub App (a secret)"
+    required: false
+    type: String
+  GHApp_host:
+    description: "github.com or the GHES hostname the app is on (default: the server running the workflow)"
+    required: false
+    type: String
+  GHApp_owner:
+    description: "Org or user the app is installed on (default: the repository owner)"
+    required: false
+    type: String
 ```
 
 If no IAM role is set, it will use whatever is set by default by the runner executing the deployment.
@@ -76,6 +92,13 @@ The runner role needs `sts:AssumeRole` on it (its runner stack in infrastructure
 `JFrog_aws_role` is refused with `Target_Account`.
 
 All parameters may be omitted or used as needed.
+
+### Cloning private repositories with a GitHub App
+Set `GHApp_client_id` and `GHApp_private_key` to let `app_build_scripts` clone private repositories (such as the app repo in `git_url`) with a short-lived GitHub App token. This replaces `SSM_private_keys` and `SSM_pat`, which are deprecated, and works on every runner, also with `Target_Account`.
+- The app needs `Contents: read` and an installation on `GHApp_owner` (default: the repository owner) covering the repositories to clone.
+- `GHApp_host` is `github.com` or the GHES hostname the app is on (default: the server running the workflow). The runner must reach it, so GitHub.com runners cannot use a GHES app.
+- All git URLs to that host, SSH-style included, use the token. It expires after an hour.
+- `SSM_pat` cannot be combined with the app.
 
 ## Terraform state locking behaviour
 
@@ -112,4 +135,23 @@ jobs:
           AWS_IAM_Role: arn:aws:iam::1234567890123:role/{IAM_ROLE_NAME}
           SSM_private_keys: /key/location/1,/key/location/2
           SSM_pat: /pat/location
+```
+
+With a GitHub App on a GitHub.com runner:
+
+```
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    name: ${{ github.event.issue.pull_request && 'deploy' || 'plan' }}
+    permissions: write-all
+
+    steps:
+      - name: run composite module
+        uses: TRI-Actions/custom-actions/actions/web-app-infra@main
+        with:
+          Target_Account: "123456789012"
+          JFrog_oidc_provider: tri-rse
+          GHApp_client_id: ${{ vars.GHAPP_CLIENT_ID }}
+          GHApp_private_key: ${{ secrets.GHAPP_PRIVATE_KEY }}
 ```
