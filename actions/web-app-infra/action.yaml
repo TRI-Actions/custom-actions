@@ -36,19 +36,19 @@ inputs:
     required: false
     default: ''
   GHApp_client_id:
-    description: "Client ID of a GitHub App installed on the repositories the job clones (e.g. vars.GHAPP_CLIENT_ID). When set with GHApp_private_key, git fetches from GHApp_host (the app repo in git_url, cloned by app_build_scripts) use a short-lived app token instead of SSM_private_keys or SSM_pat; works on both runner types, refused with SSM_pat"
+    description: "Client ID of a GitHub App (e.g. vars.GHAPP_CLIENT_ID). With GHApp_private_key, git fetches from GHApp_host use a short-lived app token instead of SSM_private_keys or SSM_pat; refused with SSM_pat"
     required: false
     default: ''
   GHApp_private_key:
-    description: "Private key of the GitHub App in GHApp_client_id, passed as a secret (e.g. secrets.GHAPP_PRIVATE_KEY). The app's client secret cannot mint tokens"
+    description: "Private key of that GitHub App, as a secret (e.g. secrets.GHAPP_PRIVATE_KEY), not its client secret"
     required: false
     default: ''
   GHApp_host:
-    description: "Host the GitHub App is on: github.com or the GHES hostname, without https:// (e.g. github.com). When omitted, the GitHub server running the workflow; the runner must reach that host's API, so GitHub.com runners cannot use a GHES app"
+    description: "github.com or the GHES hostname the app is on, without https://. Defaults to the server running the workflow; GitHub.com runners cannot use a GHES app"
     required: false
     default: ''
   GHApp_owner:
-    description: "Org or user the GitHub App is installed on (e.g. TRI-IE). When omitted, the repository owner; the token reads every repository of that installation"
+    description: "Org or user the app is installed on (e.g. TRI-IE). Defaults to the repository owner"
     required: false
     default: ''
   environment:
@@ -132,7 +132,7 @@ runs:
         echo "::error::web-app-infra: set both GHApp_client_id and GHApp_private_key, or neither."
         exit 1
 
-    # Both rewrite https://github.com/ URLs, so only one could apply.
+    # Both set up git credentials, so only one could apply.
     - name: Refuse SSM_pat with a GitHub App
       if: ${{ inputs.GHApp_client_id != '' && inputs.SSM_pat != '' }}
       shell: bash
