@@ -90,6 +90,8 @@ Right before `terraform init`, the job assumes that role with the runner's own r
 `arn:aws:iam::371027173325:role/jfrog-reader` maps to the JFrog user `ghes-shared-ci`, which can read the Terraform registry modules.
 The runner role needs `sts:AssumeRole` on it (its runner stack in infrastructure/codebuild-runner); `jfrog-reader` trusts every role named `*-build-role-*` in TRI's AWS organization.
 `JFrog_aws_role` is refused with `Target_Account`.
+Unless `JFrog_user` and `JFrog_Token` are set, `JFrog_aws_role` also replaces them for packages: right before the before_scripts, the job adds a login with a short-lived JFrog token (10 minutes) to `~/.netrc`, which `pip`, `uv` or `docker build --secret id=netrc,src=$HOME/.netrc` read.
+`ghes-shared-ci` can read RSE's PyPI repository `rse-packages-python-libraries`; other repositories need a permission for `ie-tf-modules-readers` in TRI-IE/jfrog-access.
 
 All parameters may be omitted or used as needed.
 

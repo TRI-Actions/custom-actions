@@ -32,7 +32,7 @@ inputs:
     required: false
     default: ''
   JFrog_aws_role:
-    description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners only, the GHES counterpart of JFrog_oidc_provider). When set, terraform init downloads JFrog registry modules with a short-lived token from the runner's own role, also when AWS_IAM_Role is set; the runner role needs sts:AssumeRole on it"
+    description: "IAM role mapped to a JFrog user, e.g. arn:aws:iam::371027173325:role/jfrog-reader (CodeBuild runners only, the GHES counterpart of JFrog_oidc_provider). When set, terraform init downloads JFrog registry modules with a short-lived token from the runner's own role, also when AWS_IAM_Role is set, and, unless JFrog_user and JFrog_Token are set, the before_scripts get a short-lived JFrog login in ~/.netrc for packages such as PyPI; the runner role needs sts:AssumeRole on it"
     required: false
     default: ''
   GHApp_client_id:
@@ -447,6 +447,31 @@ runs:
             status: 'in_progress'
           })
           core.setOutput('CHECK_ID', check.data.id)
+
+    # With JFrog_aws_role and no stored JFrog credentials, the before_scripts' package installs
+    # (for example docker build --secret id=netrc,src=$HOME/.netrc) log in to JFrog through
+    # ~/.netrc with a short-lived token, fetched right before they run. As for the Terraform
+    # registry below, the token comes from the runner's own role, not the AWS_IAM_Role one.
+    - name: Get a JFrog token for packages
+      if: ${{ inputs.JFrog_aws_role != '' && inputs.JFrog_user == '' && steps.parse-yaml.outputs.app_build_before_terraform_enabled != 'false' }}
+      id: jfrog_packages
+      uses: TRI-Actions/custom-actions/actions/get-jfrog-credentials@main
+      env:
+        AWS_ACCESS_KEY_ID: ''
+        AWS_SECRET_ACCESS_KEY: ''
+        AWS_SESSION_TOKEN: ''
+      with:
+        aws-role-arn: ${{ inputs.JFrog_aws_role }}
+        write-netrc: 'false'
+
+    - name: Log in to JFrog for packages
+      if: ${{ steps.jfrog_packages.outcome == 'success' }}
+      shell: bash
+      env:
+        TOKEN: ${{ steps.jfrog_packages.outputs.access-token }}
+        JF_USER: ${{ steps.jfrog_packages.outputs.username }}
+      run: |
+        (umask 077 && printf 'machine toyotaresearchinstitute.jfrog.io\n  login %s\n  password %s\n' "$JF_USER" "$TOKEN" >> ~/.netrc)
 
     - name: Run scripts in before_scripts
       if: steps.parse-yaml.outputs.app_build_before_terraform_enabled != 'false'
